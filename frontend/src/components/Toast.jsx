@@ -1,31 +1,26 @@
-const toastIcons = {
-  error: (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-    </svg>
-  ),
-  success: (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>
-    </svg>
-  ),
-  info: (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
-    </svg>
-  )
-};
+import { useEffect, useRef } from 'react';
+import { CheckIcon, CloseIcon } from './icons';
 
 export default function Toast({ toast, onClose }) {
+  const ref = useRef(null);
+
+  // Shown as a popover so it sits above an open <dialog>.
+  useEffect(() => {
+    const el = ref.current;
+    if (!toast || !el?.showPopover) return;
+    if (el.matches(':popover-open')) el.hidePopover();
+    el.showPopover();
+  }, [toast]);
+
   if (!toast) return null;
   return (
-    <div className={`toast toast-${toast.type}`}>
-      <span className="toast-icon">{toastIcons[toast.type]}</span>
-      <span className="toast-message">{toast.message}</span>
-      <button className="toast-close" onClick={onClose}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-        </svg>
+    <div ref={ref} popover="manual" className="toast" role={toast.type === 'error' ? 'alert' : 'status'}>
+      <span className={`toast-mark toast-${toast.type}`} aria-hidden="true">
+        {toast.type === 'success' ? <CheckIcon size={13} weight={4} /> : toast.type === 'info' ? 'i' : '!'}
+      </span>
+      <span className="toast-text">{toast.message}</span>
+      <button className="toast-close" onClick={onClose} aria-label="Dismiss">
+        <CloseIcon size={13} weight={3} />
       </button>
     </div>
   );

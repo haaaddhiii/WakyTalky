@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import './App.css';
 import { supabase } from './lib/supabase';
 import LandingPage from './LandingPage';
+import Logo from './components/Logo';
 import Toast from './components/Toast';
 import ConfirmDialog from './components/ConfirmDialog';
 import LoginView from './components/LoginView';
@@ -39,6 +40,18 @@ async function fetchProfileWithRetry(userId, columns) {
   return result;
 }
 
+// Supabase's own wording is either vague or mentions the internal email.
+function friendlyAuthError(error, fallback) {
+  const message = error?.message || '';
+  if (/invalid login credentials/i.test(message)) return 'That username and password don’t match';
+  if (/already registered/i.test(message)) return 'That username is taken';
+  if (/failed to fetch/i.test(message)) return 'We couldn’t reach the server. Check your connection and try again.';
+  return message || fallback;
+}
+
+const DELETED_PREVIEW = 'Message deleted';
+const LOCKED_PREVIEW = 'Message can’t be unlocked';
+
 function App() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -46,12 +59,12 @@ function App() {
   // ─── Auth state ───────────────────────────────────────────────────────────
   const [currentView, setCurrentView] = useState(() => {
     // Set initial view from URL path so deep links work on first render.
-    // '/chat' is treated as 'landing' here; the auth listener promotes it once
-    // the session is confirmed.
-    return PATH_TO_VIEW[window.location.pathname] === 'chat'
-      ? 'landing'
-      : (PATH_TO_VIEW[window.location.pathname] || 'landing');
+    // '/chat' needs a session, so it starts as null (undecided) and the auth
+    // listener picks chat or landing once it knows.
+    const view = PATH_TO_VIEW[window.location.pathname] || 'landing';
+    return view === 'chat' ? null : view;
   });
+  const inChat = currentView === 'chat' || currentView === null;
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -59,6 +72,8 @@ function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [currentUserId, setCurrentUserId] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [authError, setAuthError] = useState(null);
+  const [authBusy, setAuthBusy] = useState(false);
 
   // ─── Chat state ───────────────────────────────────────────────────────────
   const [contacts, setContacts] = useState([]);
@@ -67,12 +82,21 @@ function App() {
   const [messageInput, setMessageInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [searchDone, setSearchDone] = useState(false);
+  const [messagesLoading, setMessagesLoading] = useState(false);
   const [otherUserTyping, setOtherUserTyping] = useState(false);
-  const [darkMode, setDarkMode] = useState(false);
+
+  // ─── Theme ('system' until the user picks one) ────────────────────────────
+  const [theme, setThemeState] = useState(() => {
+    const saved = localStorage.getItem('darkMode');
+    return saved === null ? 'system' : saved === 'true' ? 'dark' : 'light';
+  });
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const darkMode = theme === 'dark' || (theme === 'system' && systemDark);
 
   // ─── UI overlays ──────────────────────────────────────────────────────────
   const [toast, setToast] = useState(null);           // { message, type: 'error'|'success'|'info' }
-  const [confirmDialog, setConfirmDialog] = useState(null); // { title, message, destructive }
+  const [confirmDialog, setConfirmDialog] = useState(null); // { title, message, confirmLabel, destructive }
   const confirmResolveRef = useRef(null);
   const toastTimerRef = useRef(null);
 
@@ -90,6 +114,13 @@ function App() {
   const currentUserIdRef = useRef(null);
   const forceScrollRef = useRef(false);
   const realtimeRetryRef = useRef(null);
+  const searchInputRef = useRef(null);
+  const latestSearchRef = useRef('');
+  // Messages still sending or not sent, by message_number. They aren't on the
+  // server, so they have to be put back when their chat is reopened.
+  const unsentRef = useRef(new Map());
+  // True while handleLogin is unlocking the key backup with the password.
+  const signingInRef = useRef(false);
 
   // ─── Toast & Confirm helpers ──────────────────────────────────────────────
 
@@ -99,10 +130,10 @@ function App() {
     toastTimerRef.current = setTimeout(() => setToast(null), 4000);
   }, []);
 
-  const showConfirm = useCallback((message, { title = 'Are you sure?', destructive = false } = {}) => {
+  const showConfirm = useCallback((message, { title = 'Are you sure?', confirmLabel = 'Confirm', destructive = false } = {}) => {
     return new Promise((resolve) => {
       confirmResolveRef.current = resolve;
-      setConfirmDialog({ title, message, destructive });
+      setConfirmDialog({ title, message, confirmLabel, destructive });
     });
   }, []);
 
@@ -125,26 +156,23 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const saved = localStorage.getItem('darkMode');
-    if (saved !== null) {
-      setDarkMode(saved === 'true');
-    } else if (window.matchMedia) {
-      setDarkMode(window.matchMedia('(prefers-color-scheme: dark)').matches);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!window.matchMedia) return;
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    const handleChange = (e) => {
-      if (localStorage.getItem('darkMode') === null) setDarkMode(e.matches);
-    };
+    const handleChange = (e) => setSystemDark(e.matches);
     mediaQuery.addEventListener('change', handleChange);
     return () => mediaQuery.removeEventListener('change', handleChange);
   }, []);
 
+  // Only the chat view goes dark, so the browser chrome follows it there.
+  useEffect(() => {
+    document.querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', darkMode && inChat ? '#101115' : '#ffffff');
+  }, [darkMode, inChat]);
+
+  useEffect(() => { setAuthError(null); }, [currentView]);
+
   // Sync currentView → URL
   useEffect(() => {
+    if (currentView === null) return; // keep the URL until we know the session
     const path = VIEW_TO_PATH[currentView] || '/';
     if (location.pathname !== path) {
       navigate(path, { replace: currentView === 'landing' || currentView === 'chat' });
@@ -157,17 +185,14 @@ function App() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (event === 'INITIAL_SESSION' && session) {
         // Page loaded with an existing session.
-        // If the user navigated directly to /chat, honour that and skip the landing page.
-        // Otherwise stay on the landing page and let them click "Open App".
+        // Someone on the landing page stays there and opens their chats from it.
+        // Any other address (/chat, /login, /register) goes straight to chat.
         const userId = session.user.id;
         const usernameVal = session.user.user_metadata?.username;
         setToken(session.access_token);
         setCurrentUser(usernameVal);
         setCurrentUserId(userId);
-        if (window.location.pathname === '/chat') {
-          setCurrentView('chat');
-        }
-        // otherwise currentView stays 'landing'
+        setCurrentView(view => view === 'landing' ? view : 'chat');
       } else if (event === 'SIGNED_IN' && session) {
         // Keep user state in sync (handles token refresh too).
         // Navigation to chat is driven explicitly by handleLogin / handleRegister,
@@ -179,13 +204,14 @@ function App() {
         setCurrentUser(usernameVal);
         setCurrentUserId(userId);
       } else if (event === 'INITIAL_SESSION' && !session) {
-        setCurrentView('landing');
+        setCurrentView(view => view ?? 'landing');
       } else if (event === 'SIGNED_OUT') {
         setToken(null);
         setCurrentUser(null);
         setCurrentUserId(null);
         privateKeyRef.current = null;
         publicKeyCache.current.clear();
+        unsentRef.current.clear();
         setCurrentView('landing');
         setContacts([]);
         setSelectedContact(null);
@@ -224,7 +250,7 @@ function App() {
             console.error('Failed to import local private key:', importErr);
           }
         }
-        showToast('Could not reach server to verify keys. Some features may be limited.', 'error');
+        showToast('We couldn’t reach the server. Check your connection and reload.', 'error');
         return;
       }
 
@@ -250,16 +276,18 @@ function App() {
           localStorage.removeItem(`wt_pubkey_${currentUserId}`);
           privateKeyRef.current = null;
           showToast(
-            'Encryption keys on this device do not match your account. Sign out and sign back in to restore them.',
+            'Sign out and back in to unlock your messages on this device.',
             'error'
           );
         }
         loadRecentContacts(currentUserId);
       } else if (profile?.wrapped_private_key) {
         // Wrapped key exists on the server but we have nothing locally. Unwrapping
-        // needs the login password, which we don't have here.
+        // needs the login password, which we don't have here. If handleLogin is
+        // doing that right now, it loads the chat list itself once it's done.
+        if (signingInRef.current) return;
         showToast(
-          'Encryption keys not found locally. Sign out and sign back in to restore them.',
+          'Sign out and back in to unlock your messages on this device.',
           'info'
         );
         loadRecentContacts(currentUserId);
@@ -269,7 +297,7 @@ function App() {
         // history. Stop and surface the problem instead.
         console.error('Profile has identity_key but no wrapped_private_key; refusing to overwrite.');
         showToast(
-          'Encryption keys cannot be restored on this device. Sign out and sign back in with your password.',
+          'We couldn’t unlock your messages on this device. Try signing out and back in.',
           'error'
         );
         loadRecentContacts(currentUserId);
@@ -305,7 +333,7 @@ function App() {
     if (isNearBottom) {
       messagesEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
-  }, [messages]);
+  }, [messages, otherUserTyping]);
 
   // Persist contacts
   useEffect(() => {
@@ -405,9 +433,10 @@ function App() {
           publicKeyCache.current.set(contactId, profile.identity_key);
         }
 
-        let lastMessage = '';
+        let lastMessage = LOCKED_PREVIEW;
+        let readable = false;
         if (msg.deleted_at) {
-          lastMessage = 'This message was deleted';
+          lastMessage = DELETED_PREVIEW;
         } else if (privateKeyRef.current && msg.ephemeral_key) {
           try {
             if (msg.sender_id === userId) {
@@ -421,7 +450,8 @@ function App() {
                 msg.ephemeral_key, msg.message_number
               );
             }
-          } catch { lastMessage = ''; }
+            readable = true;
+          } catch { /* stays marked as locked */ }
         }
 
         freshContacts.push({
@@ -429,6 +459,7 @@ function App() {
           username: profile.username,
           identity_key: profile.identity_key,
           lastMessage,
+          lastFromMe: readable && msg.sender_id === userId,
           lastMessageTime: new Date(msg.created_at),
           unread: unreadCounts[contactId] || 0
         });
@@ -472,7 +503,7 @@ function App() {
         return;
       }
 
-      let plaintext;
+      let plaintext = null;
       if (msg.ephemeral_key) {
         plaintext = await cryptoRef.current.decryptForRecipient(
           msg.encrypted_content,
@@ -481,17 +512,15 @@ function App() {
           msg.ephemeral_key,
           msg.message_number
         );
-      } else {
-        plaintext = '[Legacy message — cannot decrypt]';
       }
+      const preview = plaintext ?? LOCKED_PREVIEW;
 
       const newMessage = {
         id: msg.id,
         from: senderId,
         text: plaintext,
+        locked: plaintext === null,
         timestamp: new Date(msg.created_at),
-        mediaType: msg.media_type,
-        mediaUrl: msg.media_url,
         read: false,
         deleted: !!msg.deleted_at
       };
@@ -510,7 +539,8 @@ function App() {
             contact.id === senderId
               ? {
                   ...contact,
-                  lastMessage: plaintext,
+                  lastMessage: preview,
+                  lastFromMe: false,
                   lastMessageTime: new Date(msg.created_at),
                   unread: isCurrentChat ? 0 : (contact.unread || 0) + 1
                 }
@@ -521,7 +551,8 @@ function App() {
         return [{
           id: senderId,
           username: msg.sender_username || senderId,
-          lastMessage: plaintext,
+          lastMessage: preview,
+          lastFromMe: false,
           lastMessageTime: new Date(msg.created_at),
           unread: isCurrentChat ? 0 : 1
         }, ...prev];
@@ -553,7 +584,9 @@ function App() {
         const partnerId = updated.sender_id === currentUserIdRef.current
           ? updated.recipient_id : updated.sender_id;
         if (c.id !== partnerId) return c;
-        return { ...c, lastMessage: 'This message was deleted' };
+        // Deleting an older message leaves the latest one's preview alone.
+        if (new Date(updated.created_at) < new Date(c.lastMessageTime)) return c;
+        return { ...c, lastMessage: DELETED_PREVIEW, lastFromMe: false };
       }));
     }
   }, []);
@@ -604,7 +637,7 @@ function App() {
       }
       setContacts(prev => prev.map(c =>
         c.id === msg.recipient_id
-          ? { ...c, lastMessage: plaintext, lastMessageTime: new Date(msg.created_at) }
+          ? { ...c, lastMessage: plaintext, lastFromMe: true, lastMessageTime: new Date(msg.created_at) }
           : c
       ));
     } catch (err) {
@@ -740,14 +773,18 @@ function App() {
   const handleRegister = async (e) => {
     e.preventDefault();
 
-    if (password !== confirmPassword) { showToast('Passwords do not match'); return; }
-    if (password.length < 8) { showToast('Password must be at least 8 characters long'); return; }
-    if (!/[A-Z]/.test(password)) { showToast('Password must contain at least one uppercase letter'); return; }
-    if (!/[a-z]/.test(password)) { showToast('Password must contain at least one lowercase letter'); return; }
-    if (!/[0-9]/.test(password)) { showToast('Password must contain at least one number'); return; }
-    if (username.length < 3 || username.length > 20) { showToast('Username must be 3–20 characters'); return; }
-    if (!/^[a-zA-Z0-9_]+$/.test(username)) { showToast('Username can only contain letters, numbers, and underscores'); return; }
+    const problem =
+      username.length < 3 || username.length > 20 ? 'Usernames need 3 to 20 characters'
+      : !/^[a-zA-Z0-9_]+$/.test(username) ? 'Usernames can only use letters, numbers and underscores'
+      : password.length < 8 ? 'Your password needs at least 8 characters'
+      : !/[A-Z]/.test(password) || !/[a-z]/.test(password) ? 'Your password needs upper and lower case letters'
+      : !/[0-9]/.test(password) ? 'Your password needs at least one number'
+      : password !== confirmPassword ? 'Those passwords don’t match'
+      : null;
+    if (problem) { setAuthError(problem); return; }
 
+    setAuthError(null);
+    setAuthBusy(true);
     try {
       const crypto = cryptoRef.current;
       const keyPair = await crypto.generateKeyPair();
@@ -784,23 +821,35 @@ function App() {
           setToken(data.session.access_token);
           setCurrentUser(username);
           setCurrentUserId(data.user.id);
+          clearPasswords();
           setCurrentView('chat');
         } else {
           // No session means Supabase is waiting on email confirmation — but we
           // never collect a real email, so that link can never be delivered.
           // "Confirm email" must be disabled in the Supabase Auth settings.
-          showToast('Account created, but could not sign you in automatically. Please try signing in.', 'success');
+          showToast('Account created. Sign in to start.', 'success');
           setCurrentView('login');
         }
       }
     } catch (error) {
       console.error('Registration error:', error);
-      showToast(error.message || 'Registration failed');
+      setAuthError(friendlyAuthError(error, 'We couldn’t create your account. Please try again.'));
+    } finally {
+      setAuthBusy(false);
     }
+  };
+
+  // Typed passwords shouldn't still be in the form after signing out.
+  const clearPasswords = () => {
+    setPassword('');
+    setConfirmPassword('');
   };
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    setAuthError(null);
+    setAuthBusy(true);
+    signingInRef.current = true;
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: usernameToAuthEmail(username),
@@ -891,11 +940,16 @@ function App() {
         setToken(data.session.access_token);
         setCurrentUser(data.user.user_metadata?.username);
         setCurrentUserId(data.user.id);
+        clearPasswords();
         setCurrentView('chat');
+        loadRecentContacts(data.user.id);
       }
     } catch (error) {
       console.error('Login error:', error);
-      showToast(error.message || 'Login failed');
+      setAuthError(friendlyAuthError(error, 'We couldn’t sign you in. Please try again.'));
+    } finally {
+      signingInRef.current = false;
+      setAuthBusy(false);
     }
   };
 
@@ -924,6 +978,7 @@ function App() {
     setCurrentUserId(null);
     privateKeyRef.current = null;
     publicKeyCache.current.clear();
+    unsentRef.current.clear();
     setContacts([]);
     setSelectedContact(null);
     setMessages([]);
@@ -933,8 +988,8 @@ function App() {
 
   const handleDeleteAccount = async () => {
     const confirmed = await showConfirm(
-      'This will permanently erase your account and all messages. It cannot be undone.',
-      { title: 'Delete account?', destructive: true }
+      'Your account and all your messages will be erased. This can’t be undone.',
+      { title: 'Delete your account?', confirmLabel: 'Delete account', destructive: true }
     );
     if (!confirmed) return;
 
@@ -966,6 +1021,7 @@ function App() {
       setCurrentUserId(null);
       privateKeyRef.current = null;
       publicKeyCache.current.clear();
+      unsentRef.current.clear();
       setContacts([]);
       setSelectedContact(null);
       setMessages([]);
@@ -973,34 +1029,40 @@ function App() {
       setCurrentView('landing');
     } catch (err) {
       console.error('Delete account error:', err);
-      showToast(err.message || 'Failed to delete account. Please try again.');
+      showToast('We couldn’t delete your account. Please try again.');
     }
   };
 
   // ─── Chat ─────────────────────────────────────────────────────────────────
 
-  const toggleDarkMode = () => {
-    const newMode = !darkMode;
-    setDarkMode(newMode);
-    localStorage.setItem('darkMode', newMode);
+  const setTheme = (next) => {
+    setThemeState(next);
+    if (next === 'system') localStorage.removeItem('darkMode');
+    else localStorage.setItem('darkMode', String(next === 'dark'));
   };
 
   const searchUsers = async (query) => {
+    setSearchQuery(query);
+    setSearchDone(false);
+    latestSearchRef.current = query;
     if (!query.trim()) { setSearchResults([]); return; }
     try {
       // Escape PostgREST ilike wildcards so a user typing "%" or "_" doesn't get
       // a wildcard match — they should only match the literal character.
-      const escaped = query.replace(/([\\%_])/g, '\\$1');
+      const escaped = query.trim().replace(/([\\%_])/g, '\\$1');
       const { data, error } = await supabase
         .from('profiles')
         .select('id, username, identity_key')
         .ilike('username', `%${escaped}%`)
         .neq('id', currentUserId)
         .limit(20);
+      if (latestSearchRef.current !== query) return; // a newer search is running
       if (error) throw error;
       setSearchResults(data || []);
+      setSearchDone(true);
     } catch (error) {
       console.error('Search error:', error);
+      showToast('Search isn’t working right now. Check your connection and try again.');
     }
   };
 
@@ -1011,20 +1073,27 @@ function App() {
       } else {
         await getPublicKey(contact.id);
       }
+      if (contact.id !== selectedContact?.id) {
+        // Never show one person's messages under another person's name.
+        setMessages([]);
+        setMessageInput('');
+        setOtherUserTyping(false);
+      }
+      setMessagesLoading(true);
       setSelectedContact({ ...contact, unread: 0 });
       setContacts(prev => {
         const exists = prev.find(c => c.id === contact.id);
-        if (exists) return [{ ...contact, unread: 0 }, ...prev.filter(c => c.id !== contact.id)];
+        // Search results carry no preview, so keep what the list already had.
+        if (exists) return [{ ...exists, ...contact, unread: 0 }, ...prev.filter(c => c.id !== contact.id)];
         return [{ ...contact, unread: 0 }, ...prev];
       });
-      setSearchResults([]);
-      setSearchQuery('');
+      searchUsers('');
       forceScrollRef.current = true;
       const loaded = await loadMessages(contact.id);
       await markMessagesRead(contact.id, loaded);
     } catch (error) {
       console.error('Failed to start chat:', error);
-      showToast('Failed to start chat');
+      showToast('We couldn’t open that chat. Please try again.');
     }
   };
 
@@ -1058,7 +1127,8 @@ function App() {
           decryptedMessages.push({
             id: msg.id,
             from: msg.sender_id,
-            text: msg.ephemeral_key ? '[Cannot decrypt: keys not loaded]' : '[Legacy message — cannot decrypt]',
+            text: null,
+            locked: true,
             timestamp: new Date(msg.created_at),
             read: msg.read,
             delivered: msg.delivered
@@ -1067,11 +1137,9 @@ function App() {
         }
 
         try {
-          let plaintext;
+          let plaintext = null;
           if (msg.sender_id === currentUserId) {
-            if (!msg.encrypted_content_sender) {
-              plaintext = '[Cannot decrypt own message]';
-            } else {
+            if (msg.encrypted_content_sender) {
               plaintext = await cryptoRef.current.decryptSenderCopy(
                 msg.encrypted_content_sender,
                 msg.iv,
@@ -1093,9 +1161,8 @@ function App() {
             id: msg.id,
             from: msg.sender_id,
             text: plaintext,
+            locked: plaintext === null,
             timestamp: new Date(msg.created_at),
-            mediaType: msg.media_type,
-            mediaUrl: msg.media_url,
             read: msg.read,
             delivered: msg.delivered,
             deleted: false
@@ -1104,7 +1171,8 @@ function App() {
           decryptedMessages.push({
             id: msg.id,
             from: msg.sender_id,
-            text: '[Unable to decrypt]',
+            text: null,
+            locked: true,
             timestamp: new Date(msg.created_at),
             read: msg.read,
             delivered: msg.delivered
@@ -1112,70 +1180,95 @@ function App() {
         }
       }
 
-      setMessages(decryptedMessages);
+      // The user may have opened a different chat while this one was loading.
+      if (selectedContactRef.current?.id === contactId) {
+        const saved = new Set(decryptedMessages.map(m => m.message_number));
+        const unsent = [...unsentRef.current.values()]
+          .filter(u => u.contactId === contactId && !saved.has(u.msg.message_number))
+          .map(u => u.msg);
+        setMessages([...decryptedMessages, ...unsent]);
+        setMessagesLoading(false);
+      }
       return decryptedMessages;
     } catch (error) {
       console.error('Failed to load messages:', error);
+      showToast('We couldn’t load your messages. Check your connection and try again.');
       return [];
     }
   };
 
   const sendMessage = async () => {
-    if (!messageInput.trim() || !selectedContact) return;
+    const contact = selectedContact;
+    const text = messageInput;
+    if (!text.trim() || !contact) return;
 
     if (!privateKeyRef.current) {
-      showToast('Encryption keys not loaded. Please sign out and sign back in.');
+      showToast('Sign out and back in to unlock your messages on this device.', 'info');
+      return;
+    }
+    const theirPublicKey = await getPublicKey(contact.id);
+    if (!theirPublicKey) {
+      showToast(`${contact.username} can’t receive messages yet. They need to sign in first.`);
       return;
     }
 
+    const messageNumber = Date.now();
+    const pending = {
+      id: `temp-${messageNumber}`,
+      message_number: messageNumber,
+      from: currentUserId,
+      text,
+      timestamp: new Date(),
+      sending: true
+    };
+    unsentRef.current.set(messageNumber, { contactId: contact.id, msg: pending });
+    setMessages(prev => [...prev, pending]);
+    setContacts(prev => prev.map(c =>
+      c.id === contact.id
+        ? { ...c, lastMessage: text, lastFromMe: true, lastMessageTime: new Date() }
+        : c
+    ));
+    setMessageInput('');
+
+    // Send is itself an "I stopped typing" signal — cancel any pending false
+    // and emit it now so the recipient's indicator clears immediately.
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    if (typingActiveRef.current) {
+      typingActiveRef.current = false;
+      sendTypingIndicator(false);
+    }
+
+    await deliverMessage(contact, text, messageNumber);
+  };
+
+  const retryMessage = (msg) => deliverMessage(selectedContact, msg.text, msg.message_number);
+
+  // Encrypts and stores a message already on screen. If that fails the message
+  // stays there, marked as not sent, so it can be tried again.
+  const deliverMessage = async (contact, text, messageNumber) => {
+    const patchMessage = (changes) => {
+      const unsent = unsentRef.current.get(messageNumber);
+      if (unsent) unsent.msg = { ...unsent.msg, ...changes };
+      setMessages(prev => prev.map(m =>
+        m.message_number === messageNumber ? { ...m, ...changes } : m
+      ));
+    };
+    patchMessage({ sending: true, failed: false });
+
     try {
-      const theirPublicKey = await getPublicKey(selectedContact.id);
-      if (!theirPublicKey) {
-        showToast('Cannot send message: recipient has not set up their encryption keys yet.');
-        return;
-      }
-
-      const messageText = messageInput;
-      const messageNumber = Date.now();
-      const tempId = `temp-${messageNumber}`;
-
       const encrypted = await cryptoRef.current.encrypt(
-        messageText,
+        text,
         privateKeyRef.current,
-        theirPublicKey,
+        await getPublicKey(contact.id),
         messageNumber
       );
-
-      const tempMessage = {
-        id: tempId,
-        message_number: messageNumber,
-        from: currentUserId,
-        text: messageText,
-        timestamp: new Date(),
-        sending: true
-      };
-      setMessages(prev => [...prev, tempMessage]);
-      setContacts(prev => prev.map(contact =>
-        contact.id === selectedContact.id
-          ? { ...contact, lastMessage: messageText, lastMessageTime: new Date() }
-          : contact
-      ));
-      setMessageInput('');
-
-      // Send is itself an "I stopped typing" signal — cancel any pending false
-      // and emit it now so the recipient's indicator clears immediately.
-      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-      if (typingActiveRef.current) {
-        typingActiveRef.current = false;
-        sendTypingIndicator(false);
-      }
 
       const { data, error } = await supabase
         .from('messages')
         .insert({
           sender_id: currentUserId,
           sender_username: currentUser,
-          recipient_id: selectedContact.id,
+          recipient_id: contact.id,
           encrypted_content: encrypted.ciphertext,
           encrypted_content_sender: encrypted.ciphertextSender,
           iv: encrypted.iv,
@@ -1187,22 +1280,33 @@ function App() {
 
       if (error) throw error;
 
-      setMessages(prev => prev.map(msg =>
-        msg.id === tempId ? { ...msg, id: data.id, sending: false } : msg
+      unsentRef.current.delete(messageNumber);
+      patchMessage({ id: data.id, sending: false });
+      setContacts(prev => prev.map(c =>
+        c.id === contact.id && c.lastFromMe && c.lastMessage === text
+          ? { ...c, lastMessageTime: new Date(data.created_at) }
+          : c
       ));
 
       // Notify the recipient (and our other devices) that a new message landed.
-      notify(selectedContact.id, 'new_message', { id: data.id });
-      notify(currentUserId,      'new_message', { id: data.id });
+      notify(contact.id, 'new_message', { id: data.id });
+      notify(currentUserId, 'new_message', { id: data.id });
     } catch (error) {
       console.error('Failed to send message:', error);
-      setMessages(prev => prev.filter(msg => !msg.sending));
-      showToast(`Failed to send: ${error.message}`);
+      patchMessage({ sending: false, failed: true });
+      if (/rate limit/i.test(error.message || '')) {
+        showToast('You’re sending messages very fast. Wait a minute, then try again.');
+      } else if (selectedContactRef.current?.id !== contact.id) {
+        showToast(`Your last message to ${contact.username} wasn’t sent.`);
+      }
     }
   };
 
   const handleDeleteMessage = async (messageId) => {
-    const confirmed = await showConfirm('Delete this message for everyone?', { destructive: true });
+    const confirmed = await showConfirm(
+      `It will be removed for you and ${selectedContact.username}.`,
+      { title: 'Delete this message?', confirmLabel: 'Delete for everyone', destructive: true }
+    );
     if (!confirmed) return;
     const { error } = await supabase.rpc('delete_message', { p_message_id: messageId });
     if (!error) {
@@ -1213,7 +1317,7 @@ function App() {
       if (selectedContact?.id) notify(selectedContact.id, 'message_update', { id: messageId });
       notify(currentUserId, 'message_update', { id: messageId });
     } else {
-      showToast('Failed to delete message');
+      showToast('We couldn’t delete that message. Please try again.');
     }
   };
 
@@ -1248,12 +1352,6 @@ function App() {
     }, 2000);
   };
 
-  const handleFileUpload = async (event) => {
-    const file = event.target.files[0];
-    if (!file) return;
-    showToast('File upload coming soon', 'info');
-  };
-
   const markMessagesRead = async (contactId, msgList = messages) => {
     try {
       const unreadMessages = msgList.filter(
@@ -1279,8 +1377,9 @@ function App() {
     if (!date) return '';
     const d = new Date(date);
     const now = new Date();
-    const diffDays = Math.floor((now - d) / (1000 * 60 * 60 * 24));
-    if (diffDays === 0) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const midnight = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+    const diffDays = Math.round((midnight(now) - midnight(d)) / (1000 * 60 * 60 * 24));
+    if (diffDays === 0) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     if (diffDays === 1) return 'Yesterday';
     if (diffDays < 7) return d.toLocaleDateString([], { weekday: 'short' });
     return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -1288,11 +1387,17 @@ function App() {
 
   // ─── Render ───────────────────────────────────────────────────────────────
   return (
-    <div className={currentView === 'chat' ? `app ${darkMode ? 'dark-mode' : ''}` : 'app'}>
+    <div className={inChat ? `app ${darkMode ? 'dark-mode' : ''}` : 'app'}>
 
       <Toast toast={toast} onClose={() => setToast(null)} />
 
       <ConfirmDialog confirmDialog={confirmDialog} onYes={handleConfirmYes} onNo={handleConfirmNo} />
+
+      {currentView === null && (
+        <div className="chat-app has-chat">
+          <div className="chat"><div className="chat-empty"><Logo size={72} /></div></div>
+        </div>
+      )}
 
       {currentView === 'landing' && (
         <LandingPage
@@ -1310,11 +1415,12 @@ function App() {
           password={password}
           setPassword={setPassword}
           onSubmit={handleLogin}
+          error={authError}
+          busy={authBusy}
           onBack={() => setCurrentView('landing')}
           onSwitchToRegister={() => {
             setCurrentView('register');
-            setPassword('');
-            setConfirmPassword('');
+            clearPasswords();
           }}
         />
       )}
@@ -1328,11 +1434,12 @@ function App() {
           confirmPassword={confirmPassword}
           setConfirmPassword={setConfirmPassword}
           onSubmit={handleRegister}
+          error={authError}
+          busy={authBusy}
           onBack={() => setCurrentView('landing')}
           onSwitchToLogin={() => {
             setCurrentView('login');
-            setPassword('');
-            setConfirmPassword('');
+            clearPasswords();
           }}
         />
       )}
@@ -1342,22 +1449,25 @@ function App() {
           {showSettings && (
             <SettingsModal
               currentUser={currentUser}
+              theme={theme}
+              setTheme={setTheme}
               onClose={() => setShowSettings(false)}
+              onLogout={handleLogout}
               onDeleteAccount={handleDeleteAccount}
             />
           )}
 
-          <div className="chat-container">
+          <div className={`chat-app ${selectedContact ? 'has-chat' : ''}`}>
             <Sidebar
+              currentUser={currentUser}
               darkMode={darkMode}
-              toggleDarkMode={toggleDarkMode}
+              toggleDarkMode={() => setTheme(darkMode ? 'light' : 'dark')}
               onOpenSettings={() => setShowSettings(true)}
-              onLogout={handleLogout}
+              searchInputRef={searchInputRef}
               searchQuery={searchQuery}
-              setSearchQuery={setSearchQuery}
-              searchUsers={searchUsers}
+              onSearch={searchUsers}
               searchResults={searchResults}
-              currentUserId={currentUserId}
+              searchDone={searchDone}
               startChat={startChat}
               contacts={contacts}
               selectedContact={selectedContact}
@@ -1366,17 +1476,20 @@ function App() {
 
             <ChatArea
               selectedContact={selectedContact}
+              hasContacts={contacts.length > 0}
+              onFindSomeone={() => searchInputRef.current?.focus()}
               onBack={() => setSelectedContact(null)}
               messages={messages}
+              messagesLoading={messagesLoading}
               currentUserId={currentUserId}
               messagesContainerRef={messagesContainerRef}
               messagesEndRef={messagesEndRef}
               otherUserTyping={otherUserTyping}
               handleDeleteMessage={handleDeleteMessage}
+              retryMessage={retryMessage}
               messageInput={messageInput}
               handleTyping={handleTyping}
               sendMessage={sendMessage}
-              handleFileUpload={handleFileUpload}
             />
           </div>
         </>

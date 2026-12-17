@@ -1,128 +1,163 @@
+import { useState } from 'react';
+import Avatar from './Avatar';
 import Logo from './Logo';
+import { BackIcon, LockIcon, SendIcon, TrashIcon } from './icons';
 
-export default function ChatArea({
-  selectedContact, onBack, messages, currentUserId,
-  messagesContainerRef, messagesEndRef, otherUserTyping,
-  handleDeleteMessage, messageInput, handleTyping, sendMessage, handleFileUpload
-}) {
+const GROUP_GAP_MS = 5 * 60 * 1000;
+
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+
+function dayLabel(date) {
+  const now = new Date();
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (sameDay(date, now)) return 'Today';
+  if (sameDay(date, yesterday)) return 'Yesterday';
+  const options = { weekday: 'long', month: 'long', day: 'numeric' };
+  if (date.getFullYear() !== now.getFullYear()) options.year = 'numeric';
+  return date.toLocaleDateString([], options);
+}
+
+// Back-to-back messages from one person read as a single group.
+const joins = (a, b) =>
+  !!a && !!b && a.from === b.from && sameDay(a.timestamp, b.timestamp) && b.timestamp - a.timestamp < GROUP_GAP_MS;
+
+function receipt(msg) {
+  if (msg.sending) return 'Sending';
+  if (msg.read) return 'Read';
+  return msg.delivered ? 'Delivered' : 'Sent';
+}
+
+function messageText(msg, mine) {
+  if (msg.deleted) return mine ? 'You deleted this message' : 'This message was deleted';
+  if (msg.locked) return 'This message can’t be unlocked on this device';
+  return msg.text;
+}
+
+function Message({ msg, prev, next, mine, isLast, contact, picked, onPick, onDelete, onRetry }) {
+  const endsGroup = !joins(msg, next);
+  const quiet = msg.deleted || msg.locked;
+  const canDelete = mine && !msg.deleted && !msg.sending && !msg.failed;
+  const time = msg.timestamp.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
   return (
-    <div className={`chat-area ${!selectedContact ? 'show-sidebar' : ''}`}>
-      {selectedContact ? (
-        <>
-          <div className="chat-header">
-            <button className="back-button" onClick={onBack}>
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="15 18 9 12 15 6"/>
-              </svg>
-            </button>
-            <div className="contact-avatar">
-              {(selectedContact.username?.[0] ?? '?').toUpperCase()}
-            </div>
-            <div>
-              <div className="contact-name">{selectedContact.username}</div>
-              <div className="encryption-status">
-                <span className="live-dot" />
-                Scrambled &middot; secure link
-              </div>
-            </div>
-          </div>
-
-          <div className="messages-container" ref={messagesContainerRef}>
-            {messages.map((msg, index) => (
-              <div
-                key={msg.id || index}
-                className={`message-wrapper ${msg.from === currentUserId ? 'sent-wrapper' : 'received-wrapper'}`}
-              >
-                <div
-                  className={`message ${msg.from === currentUserId ? 'sent' : 'received'} ${msg.sending ? 'sending' : ''} ${!msg.read && msg.from !== currentUserId ? 'unread' : ''}`}
-                >
-                  <div className={`message-content ${msg.deleted ? 'deleted-msg' : ''}`}>
-                    {msg.deleted ? (
-                      <span className="deleted-text">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: 5, verticalAlign: 'middle' }}>
-                          <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/>
-                        </svg>
-                        Transmission deleted
-                      </span>
-                    ) : (
-                      <>
-                        {msg.text}
-                        {msg.mediaType && (
-                          <div className="media-indicator">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: 4, verticalAlign: 'middle' }}>
-                              <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
-                            </svg>
-                            {msg.mediaType.includes('image') ? 'Image' : 'File'}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                  <div className="message-time">
-                    {msg.timestamp?.toLocaleTimeString?.([], { hour: '2-digit', minute: '2-digit', hour12: false }) ?? ''}
-                    {msg.from === currentUserId && !msg.deleted && (
-                      <span className={`message-status${msg.read ? ' read' : ''}`}>
-                        {msg.sending ? ' TX…' : msg.read ? ' READ' : msg.delivered ? ' RCVD' : ' SENT'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                {msg.from === currentUserId && !msg.deleted && !msg.sending && (
-                  <button
-                    className="message-delete-btn"
-                    onClick={() => handleDeleteMessage(msg.id)}
-                    title="Delete message"
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/>
-                      <path d="M10 11v6"/><path d="M14 11v6"/>
-                      <path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/>
-                    </svg>
-                  </button>
-                )}
-              </div>
-            ))}
-            {otherUserTyping && (
-              <div className="typing-indicator">
-                <span>{selectedContact.username} transmitting</span>
-                <span className="typing-dots">
-                  <span>.</span><span>.</span><span>.</span>
-                </span>
-              </div>
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-
-          <div className="message-input-container">
-            <label className="file-upload-btn">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
-              </svg>
-              <input type="file" onChange={handleFileUpload} style={{ display: 'none' }} />
-            </label>
-            <input
-              type="text"
-              placeholder="Type message…"
-              value={messageInput}
-              onChange={handleTyping}
-              onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
-            />
-            <button className="ptt-send-btn" onClick={sendMessage}>Send</button>
-          </div>
-        </>
-      ) : (
-        <div className="no-chat-selected">
-          <div className="auth-logo"><Logo size={56} /></div>
-          <h2>WakyTalky</h2>
-          <p>No channel selected — search a callsign to open a secure line</p>
-          <div className="features">
-            <div><span className="feature-icon">[X]</span> End&#8209;to&#8209;end encryption</div>
-            <div><span className="feature-icon">[X]</span> Zero&#8209;knowledge relay</div>
-            <div><span className="feature-icon">[X]</span> Simple &amp; secure</div>
-            <div><span className="feature-icon">[X]</span> Real&#8209;time delivery</div>
-          </div>
+    <div className={`msg ${mine ? 'is-mine' : 'is-theirs'} ${joins(prev, msg) ? '' : 'starts-group'} ${endsGroup ? 'ends-group' : ''} ${picked ? 'is-picked' : ''}`}>
+      <div className="msg-row">
+        {!mine && (endsGroup
+          ? <Avatar name={contact.username} size={30} className="msg-avatar" />
+          : <span className="msg-avatar msg-avatar-gap" />)}
+        {canDelete && (
+          <button className="msg-delete" onClick={() => onDelete(msg.id)} aria-label="Delete message">
+            <TrashIcon size={16} /><span>Delete</span>
+          </button>
+        )}
+        {/* On touch screens there is no hover, so tapping your own message reveals Delete. */}
+        <div
+          className={`bubble ${quiet ? 'is-quiet' : ''} ${msg.sending ? 'is-sending' : ''}`}
+          onClick={canDelete ? onPick : undefined}
+        >
+          {messageText(msg, mine)}
         </div>
+      </div>
+      {msg.failed ? (
+        <button className="msg-retry" onClick={() => onRetry(msg)}>Not sent. Try again</button>
+      ) : endsGroup && (
+        <div className="msg-meta">{time}{mine && isLast && !msg.deleted ? ` · ${receipt(msg)}` : ''}</div>
       )}
     </div>
+  );
+}
+
+export default function ChatArea({
+  selectedContact, hasContacts, onFindSomeone, onBack, messages, messagesLoading, currentUserId,
+  messagesContainerRef, messagesEndRef, otherUserTyping,
+  handleDeleteMessage, retryMessage, messageInput, handleTyping, sendMessage
+}) {
+  const [pickedId, setPickedId] = useState(null);
+
+  if (!selectedContact) {
+    return (
+      <main className="chat">
+        <div className="chat-empty">
+          <Logo size={72} />
+          <h2>{hasContacts ? 'Pick a chat' : 'Start your first chat'}</h2>
+          <p>
+            {hasContacts
+              ? 'Open one from the list, or search for someone new.'
+              : 'Search for a friend’s username. Only the two of you can read what you send.'}
+          </p>
+          <button className="btn btn-primary" onClick={onFindSomeone}>Find someone</button>
+        </div>
+      </main>
+    );
+  }
+
+  const name = selectedContact.username;
+  const ready = messageInput.trim().length > 0;
+
+  return (
+    <main className="chat">
+      <header className="chat-head">
+        <button className="chat-back" onClick={onBack} aria-label="Back to chats">
+          <BackIcon size={24} weight={2.6} />
+        </button>
+        <Avatar name={name} size={40} open />
+        <div className="chat-who">
+          <h2>{name}</h2>
+          <div><LockIcon size={12} weight={2.6} />End-to-end encrypted</div>
+        </div>
+      </header>
+
+      <div className="thread" ref={messagesContainerRef}>
+        <div className="thread-fill" />
+        {messages.length === 0 && !messagesLoading && (
+          <p className="thread-start">This is the start of your chat with {name}.</p>
+        )}
+        {messages.map((msg, i) => {
+          const prev = messages[i - 1];
+          return (
+            <div key={msg.message_number || msg.id}>
+              {(!prev || !sameDay(prev.timestamp, msg.timestamp)) && (
+                <div className="day">{dayLabel(msg.timestamp)}</div>
+              )}
+              <Message
+                msg={msg}
+                prev={prev}
+                next={messages[i + 1]}
+                mine={msg.from === currentUserId}
+                isLast={i === messages.length - 1}
+                contact={selectedContact}
+                picked={pickedId === msg.id}
+                onPick={() => setPickedId(pickedId === msg.id ? null : msg.id)}
+                onDelete={handleDeleteMessage}
+                onRetry={retryMessage}
+              />
+            </div>
+          );
+        })}
+        {otherUserTyping && (
+          <div className="typing" role="status">
+            <Avatar name={name} size={30} className="msg-avatar" />
+            <span>{name} is typing…</span>
+          </div>
+        )}
+        <div ref={messagesEndRef} />
+      </div>
+
+      <form className="composer" onSubmit={(e) => { e.preventDefault(); sendMessage(); }}>
+        <div>
+          <input
+            type="text"
+            aria-label="Message"
+            placeholder={`Message ${name}`}
+            autoComplete="off"
+            value={messageInput}
+            onChange={handleTyping}
+          />
+          <button type="submit" className={ready ? 'is-ready' : ''} aria-label="Send">
+            <SendIcon size={19} weight={2.8} />
+          </button>
+        </div>
+      </form>
+    </main>
   );
 }

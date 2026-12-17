@@ -1,38 +1,48 @@
-export default function SettingsModal({ currentUser, onClose, onDeleteAccount }) {
+import Modal from './Modal';
+import Avatar from './Avatar';
+import { BackIcon, CloseIcon } from './icons';
+
+const THEMES = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
+
+export default function SettingsModal({ currentUser, theme, setTheme, onClose, onLogout, onDeleteAccount }) {
   return (
-    <div className="settings-overlay" onClick={onClose}>
-      <div className="settings-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="settings-header">
-          <h2>Account</h2>
-          <button className="settings-close" onClick={onClose}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          </button>
-        </div>
-        <div className="settings-body">
-          <div className="settings-row">
-            <div className="settings-label">Username</div>
-            <div className="settings-value">{currentUser}</div>
-          </div>
-          <div className="settings-section-title">Encryption keys</div>
-          <div className="settings-row">
-            <div className="settings-label">Key recovery</div>
-            <div className="settings-value settings-value-hint">
-              Stored encrypted in your profile. Sign in on another device with your password to restore your keys.
-            </div>
-          </div>
-          <div className="settings-danger-zone">
-            <div className="settings-section-title danger">Danger zone</div>
-            <button className="settings-delete-btn" onClick={onDeleteAccount}>
-              Delete account
-            </button>
-            <p className="settings-delete-hint">
-              Permanently deletes your account and all messages. This cannot be undone.
-            </p>
-          </div>
+    <Modal className="settings" labelledBy="settings-title" onClose={onClose}>
+      <button className="settings-back" onClick={onClose}><BackIcon size={24} weight={2.6} />Chats</button>
+      <div className="settings-head">
+        <h2 id="settings-title">Settings</h2>
+        <button className="settings-close" onClick={onClose} aria-label="Close settings">
+          <CloseIcon size={15} weight={3} />
+        </button>
+      </div>
+
+      <div className="settings-me">
+        <Avatar name={currentUser} size={54} open />
+        <div>
+          <div className="settings-name">{currentUser}</div>
+          <div className="settings-hint">Friends find you by this username</div>
         </div>
       </div>
-    </div>
+
+      <div className="settings-look">
+        <span id="look-label" className="settings-label">Appearance</span>
+        <div className="segments" role="group" aria-labelledby="look-label">
+          {THEMES.map(([id, name]) => (
+            <button key={id} aria-pressed={theme === id} onClick={() => setTheme(id)}>{name}</button>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <div className="settings-label">Message keys</div>
+        <div className="settings-hint">
+          Backed up and locked with your password. Sign in on another device to bring your chats with you.
+        </div>
+      </div>
+
+      <div className="settings-actions">
+        <button className="settings-signout" onClick={onLogout}>Sign out</button>
+        <button className="settings-delete" onClick={onDeleteAccount}>Delete account…</button>
+      </div>
+    </Modal>
   );
 }

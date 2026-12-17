@@ -1,42 +1,24 @@
-import Logo from './Logo';
+import { AuthPage, PasswordField, UsernameField, useShown } from './AuthParts';
 
 export default function LoginView({
-  username, setUsername, password, setPassword, onSubmit, onBack, onSwitchToRegister
+  username, setUsername, password, setPassword, error, busy, onSubmit, onBack, onSwitchToRegister
 }) {
+  const [shown, toggleShown] = useShown();
   return (
-    <div className="auth-container">
-      <div className="auth-box">
-        <button className="auth-back" onClick={onBack} aria-label="Back to home">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>
-          </svg>
-        </button>
-        <div className="auth-logo"><Logo /></div>
-        <h1>WakyTalky</h1>
-        <p className="tagline">Private messaging, end-to-end encrypted</p>
-        <form onSubmit={onSubmit}>
-          <input
-            type="text"
-            placeholder="Username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            required
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-          <button type="submit">Sign In</button>
-        </form>
-        <p className="switch-view">
-          Don't have an account?{' '}
-          <span onClick={onSwitchToRegister}>Create one</span>
-        </p>
+    <AuthPage title="Welcome back" intro="Sign in to unlock your chats on this device." onBack={onBack}>
+      <form onSubmit={onSubmit}>
+        <UsernameField value={username} onChange={setUsername} />
+        <PasswordField
+          id="password" label="Password" autoComplete="current-password"
+          value={password} onChange={setPassword} shown={shown} onToggle={toggleShown} invalid={!!error}
+        >
+          {error && <span className="field-error" role="alert">{error}</span>}
+        </PasswordField>
+        <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      </form>
+      <div className="auth-switch">
+        New to WakyTalky? <button onClick={onSwitchToRegister}>Create an account</button>
       </div>
-    </div>
+    </AuthPage>
   );
 }

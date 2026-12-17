@@ -1,107 +1,109 @@
+import Avatar from './Avatar';
+import Logo from './Logo';
+import { CloseIcon, MoonIcon, SearchIcon, SettingsIcon, SunIcon } from './icons';
+
+const byNewest = (a, b) => new Date(b.lastMessageTime || 0) - new Date(a.lastMessageTime || 0);
+
 export default function Sidebar({
-  darkMode, toggleDarkMode, onOpenSettings, onLogout,
-  searchQuery, setSearchQuery, searchUsers, searchResults,
-  currentUserId, startChat, contacts, selectedContact, formatTime
+  currentUser, darkMode, toggleDarkMode, onOpenSettings,
+  searchInputRef, searchQuery, onSearch, searchResults, searchDone,
+  startChat, contacts, selectedContact, formatTime
 }) {
+  const searching = searchQuery.trim().length > 0;
+
   return (
-    <div className={`sidebar ${selectedContact ? 'show-chat' : ''}`}>
-      <div className="sidebar-header">
-        <h2>Channels</h2>
-        <div className="sidebar-actions">
-          <button onClick={toggleDarkMode} className="theme-toggle" title={darkMode ? 'Light mode' : 'Dark mode'}>
-            {darkMode ? (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
-                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
-                <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
-                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
-              </svg>
-            ) : (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-              </svg>
-            )}
-          </button>
-          <button onClick={onOpenSettings} className="theme-toggle" title="Account settings">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="3"/>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-            </svg>
-          </button>
-          <button onClick={onLogout} className="logout-btn">Logout</button>
-        </div>
+    <aside className="sidebar" aria-label="Chats">
+      <div className="sidebar-head">
+        <span className="sidebar-logo"><Logo size={30} /></span>
+        <h1>Chats</h1>
+        <button className="sidebar-me-phone" onClick={onOpenSettings} aria-label="Settings">
+          <Avatar name={currentUser} size={44} />
+        </button>
       </div>
 
-      <div className="search-box">
+      <label className="search">
+        <SearchIcon size={16} weight={2.4} />
         <input
+          ref={searchInputRef}
           type="text"
-          placeholder="Scan for callsign…"
+          aria-label="Find someone by username"
+          placeholder="Find someone by username"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck="false"
           value={searchQuery}
-          onChange={(e) => { setSearchQuery(e.target.value); searchUsers(e.target.value); }}
+          onChange={(e) => onSearch(e.target.value)}
         />
-      </div>
-
-      {searchResults.length > 0 && (
-        <div className="search-results">
-          {searchResults
-            .filter(user => user.id !== currentUserId)
-            .map(user => (
-              <div key={user.id} className="contact-item" onClick={() => startChat(user)}>
-                <div className="contact-avatar">{(user.username?.[0] ?? '?').toUpperCase()}</div>
-                <div className="contact-info">
-                  <div className="contact-name">{user.username}</div>
-                </div>
-              </div>
-            ))}
-        </div>
-      )}
-
-      {contacts.length > 0 && (
-        <div className="section-header"><h3>Active channels</h3></div>
-      )}
-
-      <div className="contacts-list">
-        {contacts.length === 0 && !searchQuery && (
-          <div className="empty-state">
-            <p>No channels active</p>
-            <p className="hint">Scan for a callsign to open a channel</p>
-          </div>
+        {searchQuery && (
+          <button type="button" onClick={() => onSearch('')} aria-label="Clear search">
+            <CloseIcon size={14} weight={2.8} />
+          </button>
         )}
-        {contacts
-          .filter(contact => currentUserId && contact.id !== currentUserId)
-          .sort((a, b) => {
-            const timeA = a.lastMessageTime ? new Date(a.lastMessageTime) : 0;
-            const timeB = b.lastMessageTime ? new Date(b.lastMessageTime) : 0;
-            return timeB - timeA;
+      </label>
+
+      <div className="chat-list">
+        {searching ? (
+          <>
+            {searchDone && (
+              <div className="list-label" role="status">
+                {searchResults.length ? 'People' : 'No one has that username'}
+              </div>
+            )}
+            {searchResults.map((user) => (
+              <button key={user.id} className="chat-row" onClick={() => startChat(user)}>
+                <Avatar name={user.username} />
+                <span className="chat-row-name">{user.username}</span>
+                <span className="chat-row-action">Message</span>
+              </button>
+            ))}
+          </>
+        ) : contacts.length === 0 ? (
+          <p className="list-empty">People you message will show up here.</p>
+        ) : (
+          [...contacts].sort(byNewest).map((contact) => {
+            const open = selectedContact?.id === contact.id;
+            return (
+              <button
+                key={contact.id}
+                className={`chat-row ${open ? 'is-open' : ''} ${contact.unread ? 'is-unread' : ''}`}
+                aria-current={open ? 'true' : undefined}
+                onClick={() => startChat(contact)}
+              >
+                <Avatar name={contact.username} open={open} />
+                <span className="chat-row-text">
+                  <span className="chat-row-top">
+                    <span className="chat-row-name">{contact.username}</span>
+                    <span className="chat-row-time">{formatTime(contact.lastMessageTime)}</span>
+                  </span>
+                  <span className="chat-row-bottom">
+                    <span className="chat-row-preview">
+                      {contact.lastMessage
+                        ? `${contact.lastFromMe ? 'You: ' : ''}${contact.lastMessage}`
+                        : 'No messages yet'}
+                    </span>
+                    {contact.unread > 0 && (
+                      <span className="unread" aria-label={`${contact.unread} unread`}>
+                        {contact.unread > 99 ? '99+' : contact.unread}
+                      </span>
+                    )}
+                  </span>
+                </span>
+              </button>
+            );
           })
-          .map((contact, i) => (
-            <div
-              key={contact.id}
-              className={`contact-item ${selectedContact?.id === contact.id ? 'active' : ''}`}
-              onClick={() => startChat(contact)}
-            >
-              <div className="contact-avatar">
-                {(contact.username?.[0] ?? '?').toUpperCase()}
-                {contact.unread > 0 && (
-                  <span className="unread-badge">{contact.unread > 9 ? '9+' : contact.unread}</span>
-                )}
-              </div>
-              <div className="contact-info">
-                <div className="contact-name-row">
-                  <div className="contact-name">
-                    <span className="contact-channel-no">CH{String(i + 1).padStart(2, '0')}</span> {contact.username}
-                  </div>
-                  {contact.lastMessageTime && (
-                    <div className="contact-time">{formatTime(contact.lastMessageTime)}</div>
-                  )}
-                </div>
-                <div className="contact-last-message">
-                  {contact.lastMessage || 'Tap to open channel'}
-                </div>
-              </div>
-            </div>
-          ))}
+        )}
       </div>
-    </div>
+
+      <div className="sidebar-me">
+        <Avatar name={currentUser} size={36} />
+        <span className="sidebar-me-name">{currentUser}</span>
+        <button className="icon-btn" onClick={toggleDarkMode} aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}>
+          {darkMode ? <SunIcon size={19} weight={2} /> : <MoonIcon size={19} weight={2} />}
+        </button>
+        <button className="icon-btn" onClick={onOpenSettings} aria-label="Settings">
+          <SettingsIcon size={19} weight={2} />
+        </button>
+      </div>
+    </aside>
   );
 }

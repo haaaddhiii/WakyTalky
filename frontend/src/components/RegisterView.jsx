@@ -1,52 +1,47 @@
-import Logo from './Logo';
+import { AuthPage, PasswordField, UsernameField, useShown } from './AuthParts';
+import { CheckIcon } from './icons';
 
 export default function RegisterView({
-  username, setUsername, password, setPassword,
-  confirmPassword, setConfirmPassword, onSubmit, onBack, onSwitchToLogin
+  username, setUsername, password, setPassword, confirmPassword, setConfirmPassword,
+  error, busy, onSubmit, onBack, onSwitchToLogin
 }) {
+  const [shown, toggleShown] = useShown();
+  const rules = [
+    ['At least 8 characters', password.length >= 8],
+    ['Upper and lower case letters', /[a-z]/.test(password) && /[A-Z]/.test(password)],
+    ['At least one number', /[0-9]/.test(password)]
+  ];
+
   return (
-    <div className="auth-container">
-      <div className="auth-box">
-        <button className="auth-back" onClick={onBack} aria-label="Back to home">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>
-          </svg>
-        </button>
-        <div className="auth-logo"><Logo /></div>
-        <h1>Create Account</h1>
-        <p className="tagline">Your keys, your privacy</p>
-        <form onSubmit={onSubmit}>
-          <input
-            type="text"
-            placeholder="Username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            required
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            minLength="8"
-          />
-          <input
-            type="password"
-            placeholder="Confirm Password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            required
-            minLength="8"
-          />
-          <button type="submit">Create Account</button>
-        </form>
-        <p className="switch-view">
-          Already have an account?{' '}
-          <span onClick={onSwitchToLogin}>Sign in</span>
+    <AuthPage title="Create your account" intro="Just a username and password. No email or phone number." onBack={onBack}>
+      <form onSubmit={onSubmit}>
+        <UsernameField value={username} onChange={setUsername} hint="3 to 20 letters, numbers or underscores" />
+        <PasswordField
+          id="password" label="Password" autoComplete="new-password"
+          value={password} onChange={setPassword} shown={shown} onToggle={toggleShown}
+        >
+          <ul className="rules">
+            {rules.map(([label, met]) => (
+              <li key={label} className={met ? 'is-met' : ''}>
+                <span role="img" aria-label={met ? 'Done:' : 'Needed:'}><CheckIcon size={10} weight={4.5} /></span>
+                {label}
+              </li>
+            ))}
+          </ul>
+        </PasswordField>
+        <PasswordField
+          id="confirm-password" label="Password again" autoComplete="new-password"
+          value={confirmPassword} onChange={setConfirmPassword} shown={shown}
+        />
+        <p className="auth-warning">
+          <strong>We can’t reset your password.</strong> If you forget it, you lose your account and your messages.
         </p>
+        {error && <p className="field-error" role="alert">{error}</p>}
+        <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>
+      </form>
+      <div className="auth-switch">
+        Already have an account? <button onClick={onSwitchToLogin}>Sign in</button>
       </div>
-    </div>
+    </AuthPage>
   );
 }

@@ -1,17 +1,101 @@
+/* ── Design tokens ─────────────────────────────────────────────────────── */
+:root {
+  --page: #ffffff;
+  --sidebar: #ecedf2;
+  --active: #dcdfe8;
+  --hover: #e4e6ed;
+  --field: #ecedf2;
+  --search: #e0e2ea;
+  --compose: #f0f1f5;
+  --bubble: #e9eaf0;
+  --segment: #ffffff;
+  --text: #16181d;
+  --text-quiet: #555966;
+  --accent: #3463f0;
+  --accent-press: #2a54d6;
+  --accent-ring: rgba(52, 99, 240, 0.35);
+  --link: #2a54d6;
+  --danger: #cc2f3c;
+  --danger-text: #c02834;
+  --night: #101115;
+  --font: 'Figtree', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Consolas, monospace;
+  color-scheme: light;
+}
+
+.dark-mode {
+  --page: #1a1b20;
+  --sidebar: #101115;
+  --active: #25262d;
+  --hover: #1a1b20;
+  --field: #25262d;
+  --search: #202127;
+  --compose: #25262d;
+  --bubble: #2c2e36;
+  --segment: #484b54;
+  --text: #f1f2f5;
+  --text-quiet: #a6a9b5;
+  --accent-ring: rgba(143, 171, 255, 0.5);
+  --link: #8fabff;
+  --danger-text: #ff8188;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text',
-    'Helvetica Neue', 'Segoe UI', sans-serif;
+  background: #ffffff;
+  font-family: var(--font);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-text-size-adjust: 100%;
 }
 
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+h1, h2, h3, p {
+  margin: 0;
 }
 
-input, button, textarea {
-  font-family: inherit;
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input::placeholder {
+  color: currentColor;
+  opacity: 0.68;
+}
+
+svg {
+  display: block;
+  flex: none;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
